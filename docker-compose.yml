@@ -10,19 +10,21 @@ services:
     image: ${VAULTWARDEN_IMAGE:-ghcr.io/dani-garcia/vaultwarden:latest}
     container_name: vaultwarden
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      # 預設映射 8200:80（避開 LibreTV 8080 與 novel 3000）
-      # 設定完 Synology 反向代理後，可於 .env 將 VAULTWARDEN_BIND_IP 改為 127.0.0.1
-      - "${VAULTWARDEN_BIND_IP:-0.0.0.0}:${VAULTWARDEN_PORT:-8200}:80"
+      # 預設映射 127.0.0.1:8200:80（避開 LibreTV 8080 與 novel 3000）
+      # 若未經本機反向代理而需區網直連，請於 .env 改設 VAULTWARDEN_BIND_IP=0.0.0.0 並配合防火牆
+      - "${VAULTWARDEN_BIND_IP:-127.0.0.1}:${VAULTWARDEN_PORT:-8200}:80"
     environment:
       # 時區
       - TZ=${TZ:-Asia/Taipei}
       # 服務對外網址（反向代理建好後請於 .env 改為 https://你的網域）
       - DOMAIN=${DOMAIN:-http://localhost:8200}
-      # 是否開放註冊（個人帳號建立完成後請於 .env 改為 false 並重新套用專案）
-      - SIGNUPS_ALLOWED=${SIGNUPS_ALLOWED:-true}
-      # 是否允許邀請加入組織
-      - INVITATIONS_ALLOWED=${INVITATIONS_ALLOWED:-true}
+      # 是否開放註冊（預設關閉；初次建立個人帳號時可暫於 .env 設為 true）
+      - SIGNUPS_ALLOWED=${SIGNUPS_ALLOWED:-false}
+      # 是否允許邀請加入組織（預設關閉，需使用時於 .env 改為 true）
+      - INVITATIONS_ALLOWED=${INVITATIONS_ALLOWED:-false}
       # 管理後台 /admin Token（留空代表停用 /admin；建議於 .env 用單引號包住 Argon2id 雜湊）
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
       # 停用密碼提示外洩風險
@@ -43,6 +45,8 @@ services:
     image: ${BACKUP_IMAGE:-ghcr.io/ttionya/vaultwarden-backup:latest}
     container_name: vaultwarden-backup
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       vaultwarden:
         condition: service_healthy
