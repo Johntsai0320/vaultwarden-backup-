@@ -1,5 +1,6 @@
 # ==============================================================================
-# Synology NAS 容器部署：Vaultwarden + Vaultwarden-Backup (本機 + Google Drive)
+# Synology DS718+ 容器部署：Vaultwarden + Vaultwarden-Backup (本機 + Google Drive)
+# 適用機型：Synology DS718+（2GB RAM、純 HDD、支援 Tailscale / Nginx / Uptime Kuma）
 # 參考專案結構：Johntsai0320/LibreTV (.env + GHCR)、Johntsai0320/novel (NAS 掛載)
 # 適用介面：Synology Container Manager「專案 (Project)」或 docker compose CLI
 # ==============================================================================
@@ -12,16 +13,19 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpu_shares: 512
     ports:
-      # 預設映射 127.0.0.1:8200:80（避開 LibreTV 8080 與 novel 3000）
-      # 若未經本機反向代理而需區網直連，請於 .env 改設 VAULTWARDEN_BIND_IP=0.0.0.0 並配合防火牆
+      # 預設映射 127.0.0.1:8200:80（避開 novel 3000、uptime-kuma 3001、homepage 3010、LibreTV 8080、nginx 8088/8443）
+      # 若未經本機反向代理而需區網或跨容器直連，請於 .env 改設 VAULTWARDEN_BIND_IP=0.0.0.0 並配合防火牆
       - "${VAULTWARDEN_BIND_IP:-127.0.0.1}:${VAULTWARDEN_PORT:-8200}:80"
     environment:
       # 時區
       - TZ=${TZ:-Asia/Taipei}
       # 服務對外網址（反向代理建好後請於 .env 改為 https://你的網域）
       - DOMAIN=${DOMAIN:-http://localhost:8200}
-      # 是否開放註冊（預設關閉；初次建立個人帳號時可暫於 .env 設為 true）
+      # 是否開放註冊（預設關閉以防未授權註冊；初次建立個人帳號時可暫於 .env 設為 true）
       - SIGNUPS_ALLOWED=${SIGNUPS_ALLOWED:-false}
       # 是否允許邀請加入組織（預設關閉，需使用時於 .env 改為 true）
       - INVITATIONS_ALLOWED=${INVITATIONS_ALLOWED:-false}
@@ -31,9 +35,22 @@ services:
       - SHOW_PASSWORD_HINT=${SHOW_PASSWORD_HINT:-false}
       # 現代 Vaultwarden 預設已於 Port 80 (/notifications/hub) 啟用 WebSocket 即時同步
       - ENABLE_WEBSOCKET=true
+      # DS718+（2GB RAM、純 HDD）效能調校：降低日誌量以減少磁碟寫入
+      - LOG_LEVEL=${LOG_LEVEL:-warn}
+      - EXTENDED_LOGGING=${EXTENDED_LOGGING:-true}
+      # SQLite 連線池上限與取得連線逾時秒數（預設 10 條連線對個人使用過多，浪費記憶體）
+      - DATABASE_MAX_CONNS=${DATABASE_MAX_CONNS:-4}
+      - DATABASE_TIMEOUT=${DATABASE_TIMEOUT:-30}
+      # Rocket HTTP worker 執行緒數（預設為 CPU 核心數 x2；限縮以配合 256m 記憶體上限）
+      - ROCKET_WORKERS=${ROCKET_WORKERS:-2}
     volumes:
       # 持久化儲存 Vaultwarden 資料庫 (db.sqlite3)、RSA 金鑰、附件與設定
       - ./data:/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
     healthcheck:
       test: ["CMD", "/healthcheck.sh"]
       interval: 30s
@@ -47,9 +64,15 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    mem_limit: 384m
+    memswap_limit: 512m
+    cpu_shares: 256
     depends_on:
       vaultwarden:
         condition: service_healthy
+    extra_hosts:
+      # 讓備份容器可透過 host.docker.internal 呼叫 NAS 上的 Uptime Kuma Push Webhook
+      - "host.docker.internal:host-gateway"
     environment:
       # 必填：備份壓縮密碼（在 .env 中設定，缺失時啟動即報錯提醒）
       - ZIP_PASSWORD=${ZIP_PASSWORD:?請先複製 .env.example 為 .env 並設定 ZIP_PASSWORD}
@@ -72,7 +95,7 @@ services:
       - RCLONE_REMOTE_DIR_1=${RCLONE_REMOTE_DIR_1:-}
       # 可選：Rclone 全域參數（請勿加入 -P 等會改變輸出的參數，以免影響過期檔清理）
       - RCLONE_GLOBAL_FLAG=${RCLONE_GLOBAL_FLAG:-}
-      # 可選：備份成功／失敗 Webhook 通知（Healthchecks.io / Uptime Kuma）
+      # 可選：備份成功／失敗 Webhook 通知（如 Uptime Kuma Push Monitor / Healthchecks.io）
       - PING_URL_WHEN_SUCCESS=${PING_URL_WHEN_SUCCESS:-}
       - PING_URL_WHEN_FAILURE=${PING_URL_WHEN_FAILURE:-}
     volumes:
@@ -82,3 +105,15 @@ services:
       - ./backups:/backups
       # 掛載 rclone 設定目錄（對應容器內 /config/rclone/rclone.conf）
       - ./rclone:/config/rclone
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+# 選填：若欲與 nginx / uptime-kuma / homepage 共用自訂 Docker 網路（如 proxy-net），
+# 可取消下方註解並提前於 NAS 建立 `docker network create proxy-net`。
+# networks:
+#   default:
+#     name: proxy-net
+#     external: true
