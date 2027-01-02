@@ -37,6 +37,37 @@ jobs:
       - name: Install dependencies
         run: python -m pip install pyyaml
 
+      - name: Check for sensitive files
+        run: |
+          python - <<'PY'
+          import os, re, subprocess, sys
+
+          raw = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8", errors="surrogateescape")
+          files = [f for f in raw.split("\0") if f]
+          allow_env_re = re.compile(r"(^|/)\.env\.(example|sample|template)$")
+          deny_env_re = re.compile(r"(^|/)\.env(\.|$)")
+          deny_ext_re = re.compile(r"\.(pem|key|db|sqlite\d*)(-(shm|wal|journal))?$")
+          allowed_runtime = {
+              "data/.gitkeep",
+              "backups/.gitkeep",
+              "rclone/.gitkeep",
+              "rclone/rclone.conf.example",
+          }
+          bad = []
+          for f in files:
+              f_norm = f.replace("\\", "/").lower()
+              base = os.path.basename(f_norm)
+              is_env = bool(deny_env_re.search(f_norm)) and not bool(allow_env_re.search(f_norm))
+              is_secret_name = base in {"cookies.txt", "allcookie.txt", "rclone.conf"}
+              is_secret_ext = bool(deny_ext_re.search(f_norm))
+              is_runtime_dir = f_norm.startswith(("data/", "backups/", "rclone/")) and f_norm not in allowed_runtime
+              if is_env or is_secret_name or is_secret_ext or is_runtime_dir:
+                  bad.append(f)
+          if bad:
+              sys.exit(f"ERROR: Sensitive or runtime files tracked in git: {sorted(bad)}")
+          print("OK: 0 sensitive files tracked")
+          PY
+
       - name: Validate YAML files and env documentation
         run: |
           python - <<'PY'
